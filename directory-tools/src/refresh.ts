@@ -28,11 +28,13 @@ import {
   type HfListing,
 } from "./hf-library.js";
 import {
+  catalogPullUpdate,
   fetchLibrary,
   fetchSearchPages,
   libraryName,
   type OllamaListing,
   parsePulls,
+  pauseBetweenFetches,
   withinMonths,
 } from "./ollama-library.js";
 import type { Manifest, ManifestModel } from "./types.js";
@@ -84,26 +86,42 @@ async function main() {
 
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Manifest;
   const updatedPulls: Array<{ slug: string; from?: string; to: string }> = [];
+  const keptPulls: Array<{ slug: string; previous?: string; scraped: string; reason: string }> = [];
   const updatedHf: Array<{ slug: string; from?: number; to: number }> = [];
   const missingFromSearch: string[] = [];
+  const libraryCache = new Map<string, OllamaListing>();
 
+  console.log("Refreshing catalog Ollama counts from library pages…");
   for (const m of manifest.models) {
     if (m.source.type === "ollama") {
       const lib = libraryName(m.source.id);
-      let listing = byName.get(lib);
+      if (!byName.has(lib)) missingFromSearch.push(m.slug);
+      let listing = libraryCache.get(lib);
       if (!listing) {
         try {
           listing = await fetchLibrary(lib);
+          libraryCache.set(lib, listing);
           byName.set(lib, listing);
-          missingFromSearch.push(m.slug);
+          await pauseBetweenFetches();
         } catch (err) {
           console.warn(`  ! ${m.slug} — could not fetch /library/${lib}: ${err}`);
           continue;
         }
       }
-      if (listing.pulls && listing.pulls !== m.ollama_pulls) {
-        updatedPulls.push({ slug: m.slug, from: m.ollama_pulls, to: listing.pulls });
-        m.ollama_pulls = listing.pulls;
+      const decision = catalogPullUpdate(m.ollama_pulls, listing.pulls);
+      if (decision.apply) {
+        updatedPulls.push({ slug: m.slug, from: m.ollama_pulls, to: decision.value });
+        m.ollama_pulls = decision.value;
+      } else if (decision.reason !== "unchanged") {
+        keptPulls.push({
+          slug: m.slug,
+          previous: m.ollama_pulls,
+          scraped: listing.pulls,
+          reason: decision.reason,
+        });
+        console.warn(
+          `  ! ${m.slug} — keeping ollama_pulls ${m.ollama_pulls ?? "?"} (${decision.reason}; scraped ${listing.pulls || "unparsed"})`,
+        );
       }
       if (listing.updated_iso) m.ollama_updated = listing.updated_iso.slice(0, 10);
     }
@@ -220,6 +238,7 @@ async function main() {
     ollama_listed: byName.size,
     hf_listed: hfListed.length,
     updated_pulls: updatedPulls,
+    kept_pulls: keptPulls,
     updated_hf_downloads: updatedHf,
     missing_from_search: missingFromSearch,
     new_candidates: newOllama.map((c) => ({
@@ -254,6 +273,7 @@ async function main() {
   writeFileSync(reportPath, JSON.stringify(report, null, 2) + "\n", "utf8");
 
   console.log(`Updated Ollama pull counts: ${updatedPulls.length}`);
+  if (keptPulls.length) console.log(`Kept previous Ollama pull counts: ${keptPulls.length}`);
   console.log(`New Ollama candidates (≥${MIN_PULLS / 1000}K, ${MAX_AGE_MONTHS}mo): ${newOllama.length}`);
   for (const c of newOllama) console.log(`  • ${c.name}  ${c.pulls}  ${c.updated}`);
   console.log(`New HF-only candidates (≥${MIN_HF_DOWNLOADS / 1000}K dl, ${MAX_AGE_MONTHS}mo, one/family): ${newHf.length}`);

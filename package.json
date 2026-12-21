@@ -9,6 +9,7 @@
     "directory:seed": "pnpm --dir directory-tools seed",
     "directory:refresh": "pnpm --dir directory-tools refresh",
     "directory:rebuild": "pnpm --dir directory-tools rebuild-catalog",
+    "directory:test": "pnpm --dir directory-tools test",
     "directory:typecheck": "pnpm --dir directory-tools typecheck"
   },
   "devDependencies": {

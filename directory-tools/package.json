@@ -10,6 +10,7 @@
     "apply-reviews": "tsx src/apply-reviews.ts",
     "refresh": "tsx src/refresh.ts",
     "rebuild-catalog": "tsx src/rebuild.ts",
+    "test": "tsx --test src/**/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
